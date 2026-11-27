@@ -1,5 +1,6 @@
 package com.example.rick_and_morty_hub
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -7,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.rick_and_morty_hub.data.CharacterRepository
+import com.example.rick_and_morty_hub.data.model.Character
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,10 +16,10 @@ import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
-/** Экспорт персонажей в общедоступный файл Downloads и отдельная внутренняя копия. */
+/** Управляет одной резервной копией, которая перемещается между Downloads и внутренней памятью. */
 object BackupManager {
     private const val FILE_NAME = "RickAndMortyHub_characters.txt"
-    private const val RELATIVE_DIRECTORY = "${Environment.DIRECTORY_DOWNLOADS}/RickAndMortyHub/"
+    private val RELATIVE_DIRECTORY = "${Environment.DIRECTORY_DOWNLOADS}/RickAndMortyHub/"
     private const val BACKUP_VERSION = 1
 
     data class OperationResult(
@@ -32,59 +34,118 @@ object BackupManager {
         val description: String
     )
 
-    fun createBackup(context: Context): OperationResult {
+    enum class BackupSource { DOWNLOADS, INTERNAL }
+
+    /** Первичное создание — в Downloads. Если копия была убрана во внутреннюю память,
+     * старая версия заменяется новой копией текущего кэша в Downloads. */
+    fun createExternalBackup(context: Context): OperationResult {
+        AppLogger.start("BackupManager.createExternalBackup")
         return try {
             val snapshot = CharacterRepository(context).cachedSnapshot()
             if (snapshot.characters.isEmpty()) {
-                return OperationResult(false, "Невозможно создать файл: локальный список персонажей пуст. Сначала загрузите персонажей.")
+                return OperationResult(false, "Невозможно создать резервную копию: локальный список персонажей пуст.")
             }
+
             val content = serialize(snapshot.characters, snapshot.lastPage)
             writeExternalFile(context, content)
-            OperationResult(true, "Файл $FILE_NAME сохранён в Downloads/RickAndMortyHub. Персонажей: ${snapshot.characters.size}.", snapshot.characters.size)
-        } catch (error: Exception) {
-            OperationResult(false, "Ошибка создания файла: ${error.localizedMessage ?: error.javaClass.simpleName}")
-        }
-    }
+            verifyExternalFile(context, content)
 
-    /** Сначала копирует внешний файл во внутреннее хранилище и только затем удаляет внешний. */
-    fun deleteBackup(context: Context): OperationResult {
-        return try {
-            val content = readExternalFile(context)
-                ?: return OperationResult(false, "Файл резервной копии в Downloads не найден.")
             val internal = internalBackupFile(context)
-            val temporary = File(internal.parentFile, "${internal.name}.tmp")
-            temporary.writeText(content, Charsets.UTF_8)
-            if (!temporary.renameTo(internal)) {
-                temporary.copyTo(internal, overwrite = true)
-                temporary.delete()
+            if (internal.exists() && !internal.delete()) {
+                throw IOException("Новая копия создана в Downloads, но старый внутренний файл не удалось удалить.")
             }
-            if (!deleteExternalFile(context)) {
-                return OperationResult(false, "Внутренняя резервная копия сохранена, но удалить внешний файл не удалось.")
-            }
-            OperationResult(true, "Внешний файл удалён. Его резервная копия сохранена во внутреннем хранилище приложения.")
+
+            val result = OperationResult(
+                true,
+                "Резервная копия создана в Downloads/RickAndMortyHub. Персонажей: ${snapshot.characters.size}.",
+                snapshot.characters.size
+            )
+            AppLogger.success("BackupManager.createExternalBackup", "characters=${snapshot.characters.size}, location=Downloads")
+            result
         } catch (error: Exception) {
-            OperationResult(false, "Ошибка удаления файла: ${error.localizedMessage ?: error.javaClass.simpleName}")
+            AppLogger.error("BackupManager.createExternalBackup", error)
+            OperationResult(false, "Ошибка создания резервной копии: ${error.localizedMessage ?: error.javaClass.simpleName}")
         }
     }
 
-    /** Восстанавливает файл из internal storage обратно в Downloads и обновляет локальный кэш. */
-    fun restoreBackup(context: Context): OperationResult {
-        val internal = internalBackupFile(context)
-        if (!internal.exists() || internal.length() == 0L) {
-            return OperationResult(false, "Внутренняя резервная копия не найдена. Сначала создайте файл и удалите его с сохранением копии.")
-        }
+    /** Кнопка удаления не уничтожает файл: переносит его из Downloads во внутреннее хранилище. */
+    fun moveBackupToInternal(context: Context): OperationResult {
+        AppLogger.start("BackupManager.moveBackupToInternal", "move Downloads -> internal")
         return try {
-            val content = internal.readText(Charsets.UTF_8)
+            val info = getInfo(context)
+            if (info.internalExists && !info.externalExists) {
+                return OperationResult(true, "Резервная копия уже находится во внутреннем хранилище приложения.")
+            }
+            if (!info.externalExists) {
+                return OperationResult(false, "Резервная копия не найдена.")
+            }
+
+            val content = readExternalFile(context)
+                ?: throw IOException("Не удалось прочитать резервную копию из Downloads.")
+            // Проверяем содержимое до перемещения, чтобы не сохранить повреждённый файл.
+            deserialize(content)
+
+            writeInternalFile(context, content)
+            val internal = internalBackupFile(context)
+            if (!internal.exists() || internal.length() == 0L || internal.readText(Charsets.UTF_8) != content) {
+                throw IOException("Внутренняя копия не прошла проверку после записи.")
+            }
+
+            if (!deleteExternalFile(context)) {
+                throw IOException("Копия сохранена во внутренней памяти, но исходный файл в Downloads не удалось удалить. Обе копии сохранены для безопасности.")
+            }
+
+            AppLogger.success("BackupManager.moveBackupToInternal", "moved Downloads -> internal")
+            OperationResult(true, "Резервная копия перемещена из Downloads во внутреннее хранилище приложения.")
+        } catch (error: Exception) {
+            AppLogger.error("BackupManager.moveBackupToInternal", error)
+            OperationResult(false, "Не удалось переместить резервную копию: ${error.localizedMessage ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /** Восстанавливает кэш. Если источник внутренний, после успешного восстановления
+     * переносит сам файл резервной копии обратно в Downloads. */
+    fun restoreBackup(context: Context, source: BackupSource): OperationResult {
+        AppLogger.start("BackupManager.restoreBackup", "source=$source")
+        return try {
+            val content = when (source) {
+                BackupSource.INTERNAL -> {
+                    val internal = internalBackupFile(context)
+                    if (!internal.exists() || internal.length() == 0L) {
+                        return OperationResult(false, "Внутренняя резервная копия не найдена.")
+                    }
+                    internal.readText(Charsets.UTF_8)
+                }
+                BackupSource.DOWNLOADS -> readExternalFile(context)
+                    ?: return OperationResult(false, "Резервная копия в Downloads не найдена.")
+            }
+
             val restored = deserialize(content)
             if (restored.characters.isEmpty()) {
                 return OperationResult(false, "Резервная копия не содержит персонажей.")
             }
-            writeExternalFile(context, content)
+
             CharacterRepository(context).replaceCache(restored.characters, restored.lastPage)
-            // Файл успешно возвращён во внешнюю папку: операция перемещения завершена.
-            internal.delete()
-            OperationResult(true, "Файл восстановлен в Downloads/RickAndMortyHub. Персонажей: ${restored.characters.size}.", restored.characters.size)
+
+            if (source == BackupSource.INTERNAL) {
+                // Сначала надёжно публикуем файл в Downloads, и только потом удаляем внутренний.
+                writeExternalFile(context, content)
+                verifyExternalFile(context, content)
+                val internal = internalBackupFile(context)
+                if (!internal.delete()) {
+                    throw IOException("Данные восстановлены, копия создана в Downloads, но внутренний файл не удалось удалить.")
+                }
+            }
+
+            val sourceText = if (source == BackupSource.DOWNLOADS) {
+                "из Downloads"
+            } else {
+                "из внутренней памяти; файл резервной копии перенесён обратно в Downloads"
+            }
+            AppLogger.success("BackupManager.restoreBackup", "source=$source, characters=${restored.characters.size}")
+            OperationResult(true, "Данные восстановлены $sourceText. Персонажей: ${restored.characters.size}.", restored.characters.size)
         } catch (error: Exception) {
+            AppLogger.error("BackupManager.restoreBackup", error)
             OperationResult(false, "Ошибка восстановления: ${error.localizedMessage ?: error.javaClass.simpleName}")
         }
     }
@@ -93,15 +154,15 @@ object BackupManager {
         val internal = internalBackupFile(context)
         val external = runCatching { externalFileDetails(context) }.getOrNull()
         val internalExists = internal.exists() && internal.length() > 0L
+        val externalExists = external != null
         val description = when {
-            external != null -> "Файл: $FILE_NAME\nРасположение: Downloads/RickAndMortyHub\nРазмер: ${formatSize(external.first)}\nИзменён: ${formatDate(external.second)}"
-            internalExists -> "Внешний файл отсутствует. Внутренняя резервная копия: ${formatSize(internal.length())}."
-            else -> "Файл отсутствует. Создайте резервную копию после загрузки персонажей."
+            externalExists && internalExists -> "Обнаружены две копии. После успешной операции приложение объединит их в одну."
+            externalExists -> "Резервная копия находится в Downloads/RickAndMortyHub. ${formatSize(external!!.first)}, изменена ${formatDate(external!!.second)}."
+            internalExists -> "Резервная копия находится во внутреннем хранилище приложения. ${formatSize(internal.length())}."
+            else -> "Резервная копия отсутствует."
         }
-        return BackupInfo(external != null, internalExists, description)
+        return BackupInfo(externalExists, internalExists, description)
     }
-
-    fun backupExists(context: Context): Boolean = getInfo(context).externalExists
 
     private data class RestoredData(val characters: List<Character>, val lastPage: Int)
 
@@ -151,33 +212,63 @@ object BackupManager {
         return File(directory, FILE_NAME)
     }
 
+    private fun writeInternalFile(context: Context, content: String) {
+        val destination = internalBackupFile(context)
+        val temporary = File(destination.parentFile, "${destination.name}.tmp")
+        temporary.writeText(content, Charsets.UTF_8)
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            if (!temporary.delete()) temporary.deleteOnExit()
+        }
+    }
+
     private fun writeExternalFile(context: Context, content: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
-            val existing = findMediaStoreUri(context)
-            if (existing != null) resolver.delete(existing, null, null)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, FILE_NAME)
-                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_DIRECTORY)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val uri = resolver.insert(collection, values) ?: throw IOException("Не удалось создать файл в Downloads.")
-            try {
-                resolver.openOutputStream(uri, "w")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) }
-                    ?: throw IOException("Не удалось открыть файл для записи.")
-                val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                resolver.update(uri, ready, null, null)
-            } catch (error: Exception) {
-                resolver.delete(uri, null, null)
-                throw error
+            val existingUri = findMediaStoreUri(context)
+            if (existingUri != null) {
+                resolver.openOutputStream(existingUri, "wt")?.use { output ->
+                    output.write(content.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                } ?: throw IOException("Не удалось открыть файл резервной копии для записи в Downloads.")
+            } else {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, FILE_NAME)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_DIRECTORY)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val uri = resolver.insert(collection, values)
+                    ?: throw IOException("Не удалось создать файл в Downloads/RickAndMortyHub.")
+                try {
+                    resolver.openOutputStream(uri, "w")?.use { output ->
+                        output.write(content.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    } ?: throw IOException("Не удалось открыть созданный файл для записи в Downloads.")
+                    val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    if (resolver.update(uri, publish, null, null) <= 0) {
+                        throw IOException("Файл записан, но не удалось завершить его сохранение в Downloads.")
+                    }
+                } catch (error: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw error
+                }
             }
         } else {
-            val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RickAndMortyHub")
+            @Suppress("DEPRECATION")
+            val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val directory = File(downloads, "RickAndMortyHub")
             if (!directory.exists() && !directory.mkdirs()) throw IOException("Не удалось создать папку Downloads/RickAndMortyHub.")
             File(directory, FILE_NAME).writeText(content, Charsets.UTF_8)
         }
+        verifyExternalFile(context, content)
+    }
+
+    private fun verifyExternalFile(context: Context, expectedContent: String) {
+        val actual = readExternalFile(context)
+            ?: throw IOException("Файл записан, но не обнаружен в Downloads.")
+        if (actual != expectedContent) throw IOException("Проверка содержимого файла в Downloads не пройдена.")
     }
 
     private fun readExternalFile(context: Context): String? {
@@ -201,12 +292,12 @@ object BackupManager {
     private fun externalFileDetails(context: Context): Pair<Long, Long>? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val uri = findMediaStoreUri(context) ?: return null
-            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val size = cursor.getLong(0)
-                    val modifiedSeconds = cursor.getLong(1)
-                    return size to (modifiedSeconds * 1000L)
-                }
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) return cursor.getLong(0) to (cursor.getLong(1) * 1000L)
             }
             return null
         }
@@ -217,12 +308,27 @@ object BackupManager {
     private fun findMediaStoreUri(context: Context): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val projection = arrayOf(MediaStore.MediaColumns._ID)
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-        context.contentResolver.query(collection, projection, selection, arrayOf(FILE_NAME, RELATIVE_DIRECTORY), null)?.use { cursor ->
-            if (cursor.moveToFirst()) return Uri.withAppendedPath(collection, cursor.getLong(0).toString())
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=?"
+        val downloadsPath = Environment.DIRECTORY_DOWNLOADS.trim('/').lowercase()
+        val expectedPath = "$downloadsPath/rickandmortyhub"
+        var fallback: Uri? = null
+        context.contentResolver.query(
+            collection, projection, selection, arrayOf(FILE_NAME),
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val pathIndex = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            while (cursor.moveToNext()) {
+                val path = if (pathIndex >= 0) cursor.getString(pathIndex).orEmpty().trim('/').lowercase() else ""
+                val uri = ContentUris.withAppendedId(collection, cursor.getLong(idIndex))
+                if (path == expectedPath) return uri
+                if (path == downloadsPath || path.startsWith("$downloadsPath/")) {
+                    if (fallback == null) fallback = uri
+                }
+            }
         }
-        return null
+        return fallback
     }
 
     @Suppress("DEPRECATION")

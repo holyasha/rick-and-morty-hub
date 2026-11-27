@@ -1,11 +1,6 @@
 package com.example.rick_and_morty_hub
 
-import android.app.AlertDialog
-import android.content.Context
-import android.os.Bundle
-import android.util.Log
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,149 +30,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.rick_and_morty_hub.ui.theme.RickAndMortyTheme
 
-// Преобразовано в фрагмент для Лабораторной работы 2
-// Навигация теперь управляется через MainActivity и Navigation Component
-/*
-class SettingsActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        val language = AppSettings.getLanguage(newBase)
-
-        super.attachBaseContext(
-            LocaleHelper.applyLanguage(newBase, language)
-        )
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        Log.d("Lifecycle", "SettingsActivity: onCreate")
-
-        showSettings()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        Log.d("Lifecycle", "SettingsActivity: onStart")
-    }
-
-    override fun onResume() {
-        super.onResume()
-        Log.d("Lifecycle", "SettingsActivity: onResume")
-    }
-
-    override fun onPause() {
-        Log.d("Lifecycle", "SettingsActivity: onPause")
-        super.onPause()
-    }
-
-    override fun onStop() {
-        Log.d("Lifecycle", "SettingsActivity: onStop")
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        Log.d("Lifecycle", "SettingsActivity: onDestroy")
-        super.onDestroy()
-    }
-
-    private fun showSettings() {
-        setContent {
-
-            val darkTheme = AppSettings.isDarkTheme(this)
-            val fontScale = AppSettings.getFontScale(this)
-            val language = AppSettings.getLanguage(this)
-            val notifications = AppSettings.isNotificationsEnabled(this)
-            val backupExists = BackupManager.backupExists(this)
-
-            RickAndMortyTheme(
-                darkTheme = darkTheme,
-                fontScale = fontScale
-            ) {
-                SettingsScreen(
-                    initialDarkTheme = darkTheme,
-                    initialFontScale = fontScale,
-                    initialLanguage = language,
-                    initialNotifications = notifications,
-                    initialBackupExists = backupExists,
-
-                    onDarkThemeChanged = { enabled ->
-                        AppSettings.setDarkTheme(this, enabled)
-                        showSettings()
-                    },
-
-                    onFontScaleChanged = { scale ->
-                        AppSettings.setFontScale(this, scale)
-                        showSettings()
-                    },
-
-                    onLanguageChanged = { selectedLanguage ->
-                        if (selectedLanguage != AppSettings.getLanguage(this)) {
-                            AppSettings.setLanguage(
-                                this,
-                                selectedLanguage
-                            )
-
-                            recreate()
-                        }
-                    },
-
-                    onNotificationsChanged = { enabled ->
-                        AppSettings.setNotificationsEnabled(
-                            this,
-                            enabled
-                        )
-                    },
-
-                    onCreateBackup = {
-                        BackupManager.createBackup(this)
-
-                        AlertDialog.Builder(this)
-                            .setTitle(R.string.backup_created)
-                            .setMessage(R.string.backup_created_message)
-                            .setPositiveButton(R.string.ok, null)
-                            .show()
-
-                        showSettings()
-                    },
-
-                    onRestoreBackup = {
-                        showRestoreDialog()
-                    },
-
-                    onDeleteBackup = {
-                        showDeleteDialog()
-                    }
-                )
-            }
-        }
-    }
-
-    private fun showRestoreDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.restore_backup)
-            .setMessage(R.string.restore_backup_question)
-            .setPositiveButton(R.string.restore) { _, _ ->
-                BackupManager.restoreBackup(this)
-                showSettings()
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
-    private fun showDeleteDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.delete_backup)
-            .setMessage(R.string.delete_backup_question)
-            .setPositiveButton(R.string.delete) { _, _ ->
-                BackupManager.deleteBackup(this)
-                showSettings()
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-}
-*/
 
 @Composable
 fun SettingsScreen(
@@ -194,9 +46,9 @@ fun SettingsScreen(
     onLanguageChanged: (String) -> Unit,
     onNotificationsChanged: (Boolean) -> Unit,
     onShowOriginChanged: (Boolean) -> Unit,
-    onCreateBackup: () -> Unit,
+    onCreateExternalBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
-    onDeleteBackup: () -> Unit,
+    onMoveBackupToInternal: () -> Unit,
     onClearCache: () -> Unit
 ) {
     var darkTheme by remember(initialDarkTheme) { mutableStateOf(initialDarkTheme) }
@@ -306,24 +158,27 @@ fun SettingsScreen(
         Spacer(Modifier.height(8.dp))
         Text(backupInfo, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onCreateBackup, modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onCreateExternalBackup,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Text(androidx.compose.ui.res.stringResource(R.string.create_backup))
         }
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = onRestoreBackup,
-            enabled = initialInternalBackupExists,
+            enabled = initialInternalBackupExists || initialExternalBackupExists,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(androidx.compose.ui.res.stringResource(R.string.restore_backup))
         }
         Spacer(Modifier.height(8.dp))
         Button(
-            onClick = onDeleteBackup,
+            onClick = onMoveBackupToInternal,
             enabled = initialExternalBackupExists,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(androidx.compose.ui.res.stringResource(R.string.delete_backup))
+            Text(androidx.compose.ui.res.stringResource(R.string.move_backup_to_internal))
         }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onClearCache, modifier = Modifier.fillMaxWidth()) {
@@ -361,9 +216,9 @@ fun SettingsScreenPreview() {
             onLanguageChanged = {},
             onNotificationsChanged = {},
             onShowOriginChanged = {},
-            onCreateBackup = {},
+            onCreateExternalBackup = {},
             onRestoreBackup = {},
-            onDeleteBackup = {},
+            onMoveBackupToInternal = {},
             onClearCache = {}
         )
     }

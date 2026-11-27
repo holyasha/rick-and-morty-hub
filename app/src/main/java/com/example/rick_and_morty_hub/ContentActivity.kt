@@ -1,5 +1,7 @@
 package com.example.rick_and_morty_hub
 
+import com.example.rick_and_morty_hub.data.model.Character
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,11 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.rick_and_morty_hub.data.CharacterRepository
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
- data class Character(
-    val id: Int, val name: String, val status: String,
-    val species: String, val gender: String, val origin: String
-)
 
 @Composable
 fun ContentScreen(onSettingsClick: () -> Unit) {
@@ -46,12 +45,15 @@ fun ContentScreen(onSettingsClick: () -> Unit) {
     var isLoading by remember { mutableStateOf(false) }
     var hasNext by remember { mutableStateOf(true) }
     var nextPage by remember { mutableStateOf(1) }
+    var retryPage by remember { mutableStateOf(1) }
     var error by remember { mutableStateOf<String?>(null) }
     var isOfflineCache by remember { mutableStateOf(false) }
 
     suspend fun loadPage(page: Int) {
         if (isLoading) return
+        AppLogger.start("ContentScreen.loadPage", "page=$page")
         isLoading = true
+        retryPage = page
         error = null
         try {
             val result = repository.loadPage(page)
@@ -63,17 +65,23 @@ fun ContentScreen(onSettingsClick: () -> Unit) {
                 characters = merged.values.sortedBy { it.id }
             }
             hasNext = result.hasNext
-            nextPage = maxOf(page + 1, repository.cachedLastPage() + 1)
+            nextPage = repository.cachedLastPage() + 1
             isOfflineCache = false
             if (result.characters.isEmpty() && page == 1) {
                 error = "Сервер не вернул персонажей"
             }
+            AppLogger.success("ContentScreen.loadPage", "page=$page, visible=${characters.size}, hasNext=${result.hasNext}")
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
+            AppLogger.error("ContentScreen.loadPage(page=$page)", exception)
             if (page == 1) {
                 val cached = runCatching { repository.cachedCharacters() }.getOrDefault(emptyList())
                 characters = cached
                 isOfflineCache = cached.isNotEmpty()
-                hasNext = false
+                // Наличие кэша не означает, что API исчерпано: оставляем возможность
+                // повторить соединение и продолжить загрузку после восстановления сети.
+                hasNext = cached.isNotEmpty()
                 nextPage = repository.cachedLastPage() + 1
             }
             error = if (exception.message.isNullOrBlank()) {
@@ -88,6 +96,7 @@ fun ContentScreen(onSettingsClick: () -> Unit) {
 
     // Сначала показываем локальные данные, затем пробуем обновить первую страницу.
     LaunchedEffect(Unit) {
+        AppLogger.screen("ContentScreen", "entered")
         val cached = runCatching { repository.cachedCharacters() }.getOrDefault(emptyList())
         if (cached.isNotEmpty()) {
             characters = cached
@@ -128,10 +137,8 @@ fun ContentScreen(onSettingsClick: () -> Unit) {
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(8.dp))
-            if (characters.isEmpty()) {
-                Button(onClick = { scope.launch { loadPage(1) } }, enabled = !isLoading) {
-                    Text("Повторить")
-                }
+            Button(onClick = { scope.launch { loadPage(retryPage) } }, enabled = !isLoading) {
+                Text("Повторить подключение")
             }
         }
         if (isLoading && characters.isEmpty()) {

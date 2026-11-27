@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -79,26 +80,24 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainNavigation() {
     val navController = rememberNavController()
+    val authViewModel: AuthViewModel = viewModel()
 
     NavHost(
         navController = navController,
-        startDestination = "start"
+        startDestination = "login"
     ) {
-        composable("start") {
-            LifecycleLogger("StartScreen")
-            StartScreenWrapper(navController)
+        composable("login") {
+            LifecycleLogger("LoginScreen")
+            StartScreenWrapper(navController, authViewModel)
         }
-
         composable("registration") {
             LifecycleLogger("RegistrationScreen")
-            RegistrationScreenWrapper(navController)
+            RegistrationScreenWrapper(navController, authViewModel)
         }
-
         composable("content") {
             LifecycleLogger("ContentScreen")
             ContentScreenWrapper(navController)
         }
-
         composable("settings") {
             LifecycleLogger("SettingsScreen")
             SettingsScreenWrapper(navController)
@@ -113,12 +112,12 @@ fun LifecycleLogger(screenName: String) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_CREATE -> Log.d("Lifecycle", "$screenName: ON_CREATE")
-                Lifecycle.Event.ON_START -> Log.d("Lifecycle", "$screenName: ON_START")
-                Lifecycle.Event.ON_RESUME -> Log.d("Lifecycle", "$screenName: ON_RESUME")
-                Lifecycle.Event.ON_PAUSE -> Log.d("Lifecycle", "$screenName: ON_PAUSE")
-                Lifecycle.Event.ON_STOP -> Log.d("Lifecycle", "$screenName: ON_STOP")
-                Lifecycle.Event.ON_DESTROY -> Log.d("Lifecycle", "$screenName: ON_DESTROY")
+                Lifecycle.Event.ON_CREATE -> AppLogger.screen(screenName, "ON_CREATE")
+                Lifecycle.Event.ON_START -> AppLogger.screen(screenName, "ON_START")
+                Lifecycle.Event.ON_RESUME -> AppLogger.screen(screenName, "ON_RESUME")
+                Lifecycle.Event.ON_PAUSE -> AppLogger.screen(screenName, "ON_PAUSE")
+                Lifecycle.Event.ON_STOP -> AppLogger.screen(screenName, "ON_STOP")
+                Lifecycle.Event.ON_DESTROY -> AppLogger.screen(screenName, "ON_DESTROY")
                 else -> {}
             }
         }
@@ -132,37 +131,58 @@ fun LifecycleLogger(screenName: String) {
 }
 
 @Composable
-fun StartScreenWrapper(navController: NavHostController) {
+fun StartScreenWrapper(
+    navController: NavHostController,
+    authViewModel: AuthViewModel
+) {
     StartScreen(
+        registeredLogin = authViewModel.registeredLogin,
+        loginError = authViewModel.loginError,
+        onCredentialsChanged = authViewModel::clearLoginError,
         onRegistrationClick = {
+            AppLogger.start("Navigation.openRegistration")
             navController.navigate("registration")
         },
-        onContentClick = {
-            navController.navigate("content") {
-                popUpTo("start") { inclusive = true }
-            }
-        },
-        onLoginClick = { _, _ ->
-            navController.navigate("content") {
-                popUpTo("start") { inclusive = true }
+        onLoginClick = { login, password ->
+            AppLogger.start("Auth.loginAttempt")
+            if (authViewModel.authenticate(login, password)) {
+                AppLogger.success("Auth.loginAttempt")
+                navController.navigate("content") {
+                    popUpTo("login") { inclusive = true }
+                    launchSingleTop = true
+                }
+            } else {
+                AppLogger.success("Auth.loginAttempt", "rejected")
             }
         }
     )
 }
 
 @Composable
-fun RegistrationScreenWrapper(navController: NavHostController) {
+fun RegistrationScreenWrapper(
+    navController: NavHostController,
+    authViewModel: AuthViewModel
+) {
     RegistrationScreen(
-        onRegister = { login ->
-            Log.d("MainActivity", "Получен зарегистрированный логин: $login")
-            navController.popBackStack()
+        onRegister = { user ->
+            AppLogger.start("Auth.register")
+            authViewModel.register(user)
+            AppLogger.success("Auth.register")
+            navController.popBackStack("login", inclusive = false)
+        },
+        onBackToLogin = {
+            AppLogger.start("Navigation.registrationBackToLogin")
+            navController.popBackStack("login", inclusive = false)
         }
     )
 }
 
 @Composable
 fun ContentScreenWrapper(navController: NavHostController) {
-    ContentScreen(onSettingsClick = { navController.navigate("settings") })
+    ContentScreen(onSettingsClick = {
+        AppLogger.start("Navigation.openSettings")
+        navController.navigate("settings")
+    })
 }
 
 @Composable
@@ -231,76 +251,116 @@ fun SettingsScreenWrapper(navController: NavHostController) {
         initialInternalBackupExists = backupState.value.internalExists,
         backupInfo = backupState.value.description,
         onDarkThemeChanged = { enabled ->
+            AppLogger.start("Settings.changeDarkTheme", "enabled=$enabled")
             AppSettings.setDarkTheme(context, enabled)
             (context as? ComponentActivity)?.recreate()
         },
         onFontScaleChanged = { scale ->
+            AppLogger.start("Settings.changeFontScale", "scale=$scale")
             AppSettings.setFontScale(context, scale)
             (context as? ComponentActivity)?.recreate()
         },
         onLanguageChanged = { selectedLanguage ->
+            AppLogger.start("Settings.changeLanguage", "language=$selectedLanguage")
             if (selectedLanguage != AppSettings.getLanguage(context)) {
                 AppSettings.setLanguage(context, selectedLanguage)
                 (context as? ComponentActivity)?.recreate()
             }
         },
         onNotificationsChanged = { enabled ->
+            AppLogger.start("Settings.changeNotifications", "enabled=$enabled")
             scope.launch { UserPreferencesStore.setNotificationsEnabled(context, enabled) }
         },
         onShowOriginChanged = { enabled ->
+            AppLogger.start("Settings.changeShowOrigin", "enabled=$enabled")
             scope.launch { UserPreferencesStore.setShowCharacterOrigin(context, enabled) }
         },
-        onCreateBackup = {
+        onCreateExternalBackup = {
             withStoragePermission {
-                val result = BackupManager.createBackup(context)
+                AppLogger.start("Settings.createBackupButton")
+                val result = BackupManager.createExternalBackup(context)
                 refreshBackupState()
                 showBackupResult(
-                    if (result.success) "Файл создан" else "Ошибка создания файла",
+                    if (result.success) "Резервная копия создана" else "Ошибка создания резервной копии",
                     result
                 )
             }
         },
         onRestoreBackup = {
-            android.app.AlertDialog.Builder(context)
-                .setTitle(R.string.restore_backup)
-                .setMessage(R.string.restore_backup_question)
-                .setPositiveButton(R.string.restore) { _, _ ->
-                    withStoragePermission {
-                        val result = BackupManager.restoreBackup(context)
-                        refreshBackupState()
-                        showBackupResult(
-                            if (result.success) "Восстановление завершено" else "Ошибка восстановления",
-                            result
-                        )
-                        if (result.success) {
-                            navController.navigate("content") {
-                                popUpTo("content") { inclusive = true }
-                                launchSingleTop = true
+            val info = BackupManager.getInfo(context)
+            // В штатном режиме копия только одна. Если остались файлы от старой версии,
+            // внутренний источник выбирается первым, чтобы затем вернуть копию в Downloads.
+            val source = when {
+                info.internalExists -> BackupManager.BackupSource.INTERNAL
+                info.externalExists -> BackupManager.BackupSource.DOWNLOADS
+                else -> null
+            }
+            if (source == null) {
+                showBackupResult(
+                    "Резервная копия отсутствует",
+                    BackupManager.OperationResult(false, "Сначала создайте резервную копию.")
+                )
+            } else {
+                val sourceLabel = if (source == BackupManager.BackupSource.DOWNLOADS) {
+                    "из папки Downloads"
+                } else {
+                    "из внутренней памяти приложения. После восстановления файл будет возвращён в Downloads"
+                }
+                android.app.AlertDialog.Builder(context)
+                    .setTitle(R.string.restore_backup)
+                    .setMessage("Восстановить данные $sourceLabel?")
+                    .setPositiveButton(R.string.restore) { _, _ ->
+                        val restoreAction = {
+                            AppLogger.start("Settings.restoreBackupButton", "source=$source")
+                            val result = BackupManager.restoreBackup(context, source)
+                            refreshBackupState()
+                            showBackupResult(
+                                if (result.success) "Восстановление завершено" else "Ошибка восстановления",
+                                result
+                            )
+                            if (result.success) {
+                                navController.navigate("content") {
+                                    popUpTo("content") { inclusive = true }
+                                    launchSingleTop = true
+                                }
                             }
                         }
+                        if (source == BackupManager.BackupSource.DOWNLOADS) {
+                            withStoragePermission(restoreAction)
+                        } else {
+                            restoreAction()
+                        }
                     }
-                }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
+            }
         },
-        onDeleteBackup = {
+        onMoveBackupToInternal = {
             android.app.AlertDialog.Builder(context)
-                .setTitle(R.string.delete_backup)
-                .setMessage(R.string.delete_backup_question)
-                .setPositiveButton(R.string.delete) { _, _ ->
-                    withStoragePermission {
-                        val result = BackupManager.deleteBackup(context)
+                .setTitle(R.string.move_backup_to_internal)
+                .setMessage(R.string.move_backup_to_internal_question)
+                .setPositiveButton(R.string.move) { _, _ ->
+                    val currentInfo = BackupManager.getInfo(context)
+                    val moveAction = {
+                        AppLogger.start("Settings.moveBackupToInternalButton")
+                        val result = BackupManager.moveBackupToInternal(context)
                         refreshBackupState()
                         showBackupResult(
-                            if (result.success) "Файл удалён" else "Ошибка удаления",
+                            if (result.success) "Резервная копия перемещена" else "Ошибка перемещения",
                             result
                         )
+                    }
+                    if (currentInfo.externalExists) {
+                        withStoragePermission(moveAction)
+                    } else {
+                        moveAction()
                     }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         },
         onClearCache = {
+            AppLogger.start("Settings.clearCacheButton")
             android.app.AlertDialog.Builder(context)
                 .setTitle(R.string.clear_local_cache)
                 .setMessage(R.string.clear_local_cache_question)
