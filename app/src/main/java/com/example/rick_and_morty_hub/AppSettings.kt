@@ -63,6 +63,14 @@ object AppSettings {
     }
 
 
-
+    /** Удаляет устаревшие дубликаты настройки уведомлений из SharedPreferences.
+     * Актуальное значение хранится только в UserPreferencesStore (DataStore).
+     */
+    fun removeLegacyNotificationPreference(context: Context) {
+        preferences(context).edit()
+            .remove("notifications")
+            .remove("notifications_enabled")
+            .apply()
+    }
 
 }

@@ -1,72 +1,70 @@
+<?xml version='1.0' encoding='utf-8'?>
 <resources>
-
     <string name="app_name">Rick &amp; Morty Hub</string>
-
     <string name="start_subtitle">База данных персонажей Rick and Morty</string>
-
     <string name="login">Логин</string>
     <string name="password">Пароль</string>
     <string name="login_button">Войти</string>
     <string name="registration">Регистрация</string>
-
     <string name="login_required">Введите логин</string>
     <string name="password_required">Введите пароль</string>
-
     <string name="registration_title">Регистрация</string>
     <string name="first_name">Имя</string>
     <string name="last_name">Фамилия</string>
     <string name="email">Email</string>
     <string name="confirm_password">Подтвердите пароль</string>
     <string name="register_button">Зарегистрироваться</string>
-
+    <string name="refresh">Обновить</string>
     <string name="characters_title">Персонажи</string>
     <string name="settings">Настройки</string>
-
     <string name="character_status">Статус: %1$s</string>
     <string name="character_species">Вид: %1$s</string>
     <string name="character_gender">Пол: %1$s</string>
     <string name="character_origin">Происхождение: %1$s</string>
-
     <string name="settings_title">Настройки</string>
     <string name="appearance">Внешний вид</string>
     <string name="dark_theme">Тёмная тема</string>
     <string name="font_size">Размер шрифта</string>
     <string name="font_size_value">Размер: %1$s</string>
-
     <string name="language">Язык</string>
     <string name="russian">Русский</string>
     <string name="english">English</string>
-
     <string name="notifications">Уведомления</string>
     <string name="local_preferences">Дополнительные настройки</string>
     <string name="show_character_origin">Показывать происхождение персонажа</string>
-    <string name="internal_backup_exists">Внешний файл удалён, внутренняя копия сохранена</string>
-
+    <string name="internal_backup_exists">Резервная копия находится во внутренней памяти приложения</string>
     <string name="backup">Резервная копия</string>
+    <string name="create_external_backup">Создать копию в Downloads</string>
+    <string name="create_internal_backup">Создать внутреннюю копию</string>
     <string name="create_backup">Создать резервную копию</string>
     <string name="restore_backup">Восстановить из копии</string>
+    <string name="delete_external_backup">Удалить копию из Downloads</string>
+    <string name="delete_internal_backup">Удалить внутреннюю копию</string>
+    <string name="delete_external_backup_question">Удалить только файл резервной копии из Downloads? Внутренняя копия останется без изменений.</string>
+    <string name="delete_internal_backup_question">Удалить только внутреннюю резервную копию приложения? Файл в Downloads останется без изменений.</string>
     <string name="delete_backup">Удалить резервную копию</string>
-
-    <string name="backup_exists">Резервная копия существует</string>
+    <string name="backup_exists">Резервная копия находится в Downloads</string>
     <string name="backup_not_exists">Резервной копии нет</string>
     <string name="clear_local_cache">Очистить локальный кэш</string>
     <string name="clear_local_cache_question">Удалить загруженных персонажей из локального кэша? Файл резервной копии останется нетронутым.</string>
     <string name="local_cache_cleared">Локальный кэш очищен. Резервная копия не удалена.</string>
-
     <string name="restore_backup_question">Восстановить данные из резервной копии?</string>
-    <string name="delete_backup_question">Удалить файл из Downloads? Перед удалением приложение сохранит его копию во внутреннем хранилище.</string>
-
+    <string name="restore_from_downloads">Из Downloads</string>
+    <string name="restore_from_internal">Из внутренней памяти приложения</string>
+    <string name="delete_backup_question">Удалить существующую резервную копию? Если по какой-либо причине сохранены обе копии, будут удалены обе.</string>
     <string name="restore">Восстановить</string>
     <string name="delete">Удалить</string>
     <string name="cancel">Отмена</string>
-
-    <!-- Для AndroidManifest -->
     <string name="title_activity_registration">Регистрация</string>
     <string name="title_activity_content">Персонажи</string>
     <string name="title_activity_settings">Настройки</string>
-
     <string name="backup_created">Готово</string>
     <string name="backup_created_message">Резервная копия успешно создана.</string>
     <string name="ok">OK</string>
-
+    <string name="account_not_registered">Сначала зарегистрируйте аккаунт</string>
+    <string name="invalid_credentials">Неверный логин или пароль</string>
+    <string name="back_to_login">Вернуться ко входу</string>
+    <string name="move_backup_to_internal">Переместить копию во внутреннюю память</string>
+    <string name="move_backup_to_internal_question">Резервная копия будет перенесена из Downloads во внутреннее хранилище приложения. Файл не будет удалён безвозвратно.</string>
+    <string name="move">Переместить</string>
 </resources>
